@@ -2,6 +2,8 @@ pub mod config;
 
 pub mod error;
 
+pub mod sensors;
+
 pub mod ctrl_anime;
 
 pub mod zbus_anime;

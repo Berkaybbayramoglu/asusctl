@@ -3,7 +3,10 @@ use std::time::Duration;
 
 use config_traits::{StdConfig, StdConfigLoad};
 use rog_anime::{ActionLoader, AnimTime, AnimeType, Fade, Sequences as AnimeSequences, Vec2};
-use rog_aura::effects::{AdvancedEffects as AuraSequences, Breathe, DoomFlicker, Effect, Static};
+use rog_aura::effects::{
+    AdvancedEffects as AuraSequences, Breathe, DoomFlicker, Effect, Music, Smart, SmartSource,
+    StarryNight, Static,
+};
 use rog_aura::keyboard::LedCode;
 use rog_aura::{Colour, Speed};
 use serde::{Deserialize, Serialize};
@@ -187,6 +190,86 @@ impl Default for ConfigAura {
     }
 }
 
+/// LEDs on 4-zone and single-zone keyboards that the zoned packet can drive
+const ZONED_LEDS: [LedCode; 10] = [
+    LedCode::ZonedKbLeft,
+    LedCode::ZonedKbLeftMid,
+    LedCode::ZonedKbRightMid,
+    LedCode::ZonedKbRight,
+    LedCode::LightbarLeft,
+    LedCode::LightbarLeftCorner,
+    LedCode::LightbarLeftBottom,
+    LedCode::LightbarRightBottom,
+    LedCode::LightbarRightCorner,
+    LedCode::LightbarRight,
+];
+
+impl ConfigAura {
+    /// Names accepted by `preset`
+    pub const PRESETS: [&'static str; 3] = [
+        "starry-night", "smart", "music",
+    ];
+
+    /// Ready-made configs for the Armoury Crate software effects on zoned
+    /// keyboards. Used when `active_aura` names one of `PRESETS` and no file
+    /// with that name exists yet; the file is then written so it can be edited.
+    pub fn preset(name: &str) -> Option<Self> {
+        let make: fn(LedCode) -> Effect = match name {
+            "starry-night" => |led| {
+                Effect::StarryNight(
+                    // Two star colours on black, as Armoury Crate does
+                    StarryNight::new(
+                        led,
+                        Colour {
+                            r: 255,
+                            g: 255,
+                            b: 255,
+                        },
+                        Colour {
+                            r: 108,
+                            g: 0,
+                            b: 166,
+                        },
+                        Colour { r: 0, g: 0, b: 0 },
+                        Speed::Med,
+                    ),
+                )
+            },
+            "smart" => |led| Effect::Smart(Smart::new(led, SmartSource::Temperature)),
+            "smart-usage" => |led| Effect::Smart(Smart::new(led, SmartSource::Usage)),
+            "music" => |led| {
+                Effect::Music(Music::new(
+                    led,
+                    Colour {
+                        r: 0,
+                        g: 80,
+                        b: 255,
+                    },
+                    Colour {
+                        r: 255,
+                        g: 0,
+                        b: 120,
+                    },
+                ))
+            },
+            _ => return None,
+        };
+        let mut seq = AuraSequences::new(true);
+        for led in ZONED_LEDS {
+            seq.push(make(led));
+        }
+        Some(Self {
+            name: name.to_owned(),
+            aura: seq,
+        })
+    }
+
+    /// Whether any effect in this config matches `pred`
+    pub fn uses(&self, pred: impl Fn(&Effect) -> bool) -> bool {
+        self.aura.effects().iter().any(pred)
+    }
+}
+
 impl StdConfig for ConfigAura {
     fn new() -> Self {
         Self::default()
@@ -230,3 +313,34 @@ impl StdConfig for ConfigBase {
 }
 
 impl StdConfigLoad for ConfigBase {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_cover_all_zoned_leds() {
+        for name in ConfigAura::PRESETS {
+            let cfg = ConfigAura::preset(name).unwrap();
+            assert_eq!(cfg.name, name);
+            let leds: Vec<LedCode> = cfg.aura.effects().iter().map(Effect::led).collect();
+            assert_eq!(leds, ZONED_LEDS);
+            let packets = cfg.aura.create_packets();
+            assert_eq!(packets.len(), 1, "zoned keyboards take a single packet");
+            assert_eq!(
+                &packets[0][..2],
+                &[
+                    0x5d, 0xbc
+                ]
+            );
+        }
+        assert!(ConfigAura::preset("aura-default").is_none());
+    }
+
+    #[test]
+    fn preset_inputs_are_detected() {
+        let music = ConfigAura::preset("music").unwrap();
+        assert!(music.uses(|e| matches!(e, Effect::Music(_))));
+        assert!(!music.uses(|e| matches!(e, Effect::Smart(_))));
+    }
+}

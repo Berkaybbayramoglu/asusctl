@@ -5,11 +5,13 @@ use std::sync::{Arc, Mutex};
 
 use asusd_user::config::*;
 use asusd_user::ctrl_anime::{CtrlAnime, CtrlAnimeInner};
+use asusd_user::sensors;
 use config_traits::{StdConfig, StdConfigLoad};
 use log::{error, info};
 use rog_anime::usb::get_anime_type;
 use rog_aura::AuraDeviceType;
 use rog_aura::aura_detection::LedSupportData;
+use rog_aura::effects::{Effect, SmartSource};
 use rog_aura::keyboard::KeyLayout;
 use rog_dbus::zbus_anime::AnimeProxyBlocking;
 use rog_dbus::zbus_aura::AuraProxyBlocking;
@@ -144,7 +146,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // if supported.keyboard_led.per_key_led_mode {
     if let Some(cfg) = config.active_aura {
-        let mut aura_config = ConfigAura::new().set_name(cfg).load();
+        let mut aura_config = ConfigAura::preset(&cfg)
+            .unwrap_or_default()
+            .set_name(cfg)
+            .load();
+        if aura_config
+            .uses(|e| matches!(e, Effect::Smart(s) if s.source() == SmartSource::Temperature))
+        {
+            sensors::spawn_cpu_temp_feeder();
+        }
+        if aura_config.uses(|e| matches!(e, Effect::Smart(s) if s.source() == SmartSource::Usage)) {
+            sensors::spawn_cpu_usage_feeder();
+        }
+        if aura_config.uses(|e| matches!(e, Effect::Music(_))) {
+            sensors::spawn_audio_feeder();
+        }
         // let baord_name = std::fs::read_to_string(BOARD_NAME)?;
 
         let led_support = LedSupportData::get_data("");
