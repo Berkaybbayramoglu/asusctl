@@ -8,11 +8,12 @@ use asusd_user::ctrl_anime::{CtrlAnime, CtrlAnimeInner};
 use config_traits::{StdConfig, StdConfigLoad};
 use log::{error, info};
 use rog_anime::usb::get_anime_type;
+use rog_aura::AuraDeviceType;
 use rog_aura::aura_detection::LedSupportData;
 use rog_aura::keyboard::KeyLayout;
 use rog_dbus::zbus_anime::AnimeProxyBlocking;
 use rog_dbus::zbus_aura::AuraProxyBlocking;
-use rog_dbus::{DBUS_NAME, list_iface_blocking};
+use rog_dbus::{DBUS_NAME, find_iface_blocking, list_iface_blocking};
 use zbus::Connection;
 
 #[cfg(not(feature = "local_data"))]
@@ -154,7 +155,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             })
             .unwrap_or_else(|_| KeyLayout::default_layout());
 
-        let aura_proxy_blocking = AuraProxyBlocking::new(&conn)?;
+        // asusd publishes each aura device under its own object path, such as
+        // `/xyz/ljones/aura/19b6_2_3`, so find the laptop keyboard instead of
+        // assuming the proxy's default path.
+        let aura_proxy_blocking = find_iface_blocking::<AuraProxyBlocking>("xyz.ljones.Aura")?
+            .into_iter()
+            .find(|p| {
+                matches!(
+                    p.device_type(),
+                    Ok(AuraDeviceType::LaptopKeyboard2021
+                        | AuraDeviceType::LaptopKeyboardPre2021
+                        | AuraDeviceType::LaptopKeyboardTuf)
+                )
+            })
+            .ok_or("no laptop keyboard aura device found on D-Bus")?;
         tokio::task::spawn_blocking(move || {
             loop {
                 aura_config.aura.next_state(&layout);
