@@ -48,6 +48,9 @@ impl Aura {
     }
 
     pub async fn write_current_config_mode(&self, config: &mut AuraConfig) -> Result<(), RogError> {
+        // A builtin mode takes the keyboard out of direct mode, so the next
+        // direct write must send the init message again
+        config.per_key_mode_active = false;
         if config.multizone_on {
             let mode = config.current_mode;
             let mut create = false;
@@ -196,7 +199,11 @@ impl Aura {
                 // hid_raw.write_bytes(&LED_APPLY)?;
             } else {
                 if !config.per_key_mode_active {
-                    let init = LedUsbPackets::get_init_msg();
+                    let init = if LedUsbPackets::is_zoned_set(effect) {
+                        LedUsbPackets::get_zoned_init_msg()
+                    } else {
+                        LedUsbPackets::get_init_msg()
+                    };
                     hid_raw.write_bytes(&init)?;
                     config.per_key_mode_active = true;
                 }

@@ -263,6 +263,23 @@ impl LedUsbPackets {
         init
     }
 
+    /// Init message for zoned keyboards. A USB capture of Armoury Crate
+    /// driving a 4-zone Strix (`0b05:19b6`) shows `5d bc 01` once before the
+    /// `5d bc 01 01 04 ...` colour packets, and G-Helper sends the same.
+    #[inline]
+    pub const fn get_zoned_init_msg() -> [u8; 64] {
+        let mut init = Self::get_init_msg();
+        init[2] = 0x01;
+        init
+    }
+
+    /// Whether a packet set was built by `new_zoned`: a single packet with
+    /// byte 2 set. Per-key sets have 11 packets with byte 2 clear.
+    #[inline]
+    pub fn is_zoned_set(packets: &[Vec<u8>]) -> bool {
+        packets.len() == 1 && packets[0].get(1) == Some(&0xbc) && packets[0].get(2) == Some(&0x01)
+    }
+
     /// Set the RGB colour of an `LedCode`
     #[inline]
     pub fn set(&mut self, key: LedCode, r: u8, g: u8, b: u8) {
@@ -610,6 +627,26 @@ impl From<&LedCode> for &str {
 #[cfg(test)]
 mod tests {
     use crate::keyboard::{AuraLaptopUsbPackets, LedCode, LedUsbPackets};
+
+    #[test]
+    fn zoned_sets_get_the_zoned_init() {
+        let zoned: AuraLaptopUsbPackets = LedUsbPackets::new_zoned(true).into();
+        let per_key: AuraLaptopUsbPackets = LedUsbPackets::new_per_key().into();
+        assert!(LedUsbPackets::is_zoned_set(&zoned));
+        assert!(!LedUsbPackets::is_zoned_set(&per_key));
+        assert_eq!(
+            &LedUsbPackets::get_zoned_init_msg()[..3],
+            &[
+                0x5d, 0xbc, 0x01
+            ]
+        );
+        assert_eq!(
+            &LedUsbPackets::get_init_msg()[..3],
+            &[
+                0x5d, 0xbc, 0x00
+            ]
+        );
+    }
 
     macro_rules! colour_check_zoned {
         ($zone:expr, $pkt_idx_start:expr) => {

@@ -178,6 +178,8 @@ impl AuraZbus {
         self.0
             .write_effect_and_apply(config.led_type, &effect)
             .await?;
+        // The keyboard has left direct mode; re-init on the next direct write
+        config.per_key_mode_active = false;
         if config.brightness == LedBrightness::Off {
             config.brightness = LedBrightness::Med;
         }
