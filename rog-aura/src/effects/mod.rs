@@ -12,6 +12,11 @@ pub use breathe::*;
 mod static_;
 pub use static_::*;
 
+pub mod inputs;
+
+mod reactive;
+pub use reactive::*;
+
 use crate::Colour;
 use crate::keyboard::{AuraLaptopUsbPackets, KeyLayout, LedCode, LedUsbPackets};
 
@@ -76,6 +81,12 @@ impl AdvancedEffects {
             effects: Default::default(),
             zoned,
         }
+    }
+
+    /// The effects in run order
+    #[inline]
+    pub fn effects(&self) -> &[Effect] {
+        &self.effects
     }
 
     #[inline]
@@ -167,6 +178,9 @@ pub enum Effect {
     Breathe(Breathe),
     DoomFlicker(DoomFlicker),
     DoomLightFlash(DoomLightFlash),
+    StarryNight(StarryNight),
+    Smart(Smart),
+    Music(Music),
     // InputBased is not in the Effect enum because it contains Box<dyn InputForEffect>
     // which can't derive Debug/Clone/Serialize
 }
@@ -177,7 +191,9 @@ impl Default for Effect {
     }
 }
 
-effect_impl!(Static, Breathe, DoomFlicker, DoomLightFlash);
+effect_impl!(
+    Static, Breathe, DoomFlicker, DoomLightFlash, StarryNight, Smart, Music
+);
 
 #[cfg(test)]
 mod tests {
