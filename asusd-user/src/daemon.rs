@@ -171,28 +171,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             })
             .unwrap_or_else(|_| KeyLayout::default_layout());
 
-        // asusd publishes each aura device under its own object path, such as
-        // `/xyz/ljones/aura/19b6_2_3`, so find the laptop keyboard instead of
-        // assuming the proxy's default path.
-        let aura_proxy_blocking = find_iface_blocking::<AuraProxyBlocking>("xyz.ljones.Aura")?
-            .into_iter()
-            .find(|p| {
-                matches!(
-                    p.device_type(),
-                    Ok(AuraDeviceType::LaptopKeyboard2021
-                        | AuraDeviceType::LaptopKeyboardPre2021
-                        | AuraDeviceType::LaptopKeyboardTuf)
-                )
-            })
-            .ok_or("no laptop keyboard aura device found on D-Bus")?;
+        let mut aura_proxy_blocking = find_keyboard_aura()?;
         tokio::task::spawn_blocking(move || {
             loop {
                 aura_config.aura.next_state(&layout);
                 let packets = aura_config.aura.create_packets();
 
                 if let Err(e) = aura_proxy_blocking.direct_addressing_raw(packets) {
-                    error!("Aura direct addressing error: {e}");
-                    break;
+                    // asusd restarted or the keyboard was re-enumerated: wait
+                    // for it to come back instead of leaving the keyboard
+                    // frozen on the last frame
+                    error!("Aura direct addressing error: {e}, reconnecting");
+                    aura_proxy_blocking = loop {
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        if let Ok(p) = find_keyboard_aura() {
+                            info!("Aura: reconnected to asusd");
+                            break p;
+                        }
+                    };
                 }
                 std::thread::sleep(std::time::Duration::from_millis(33));
             }
@@ -202,4 +198,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     std::future::pending::<()>().await;
     Ok(())
+}
+
+/// asusd publishes each aura device under its own object path, such as
+/// `/xyz/ljones/aura/19b6_2_3`, so find the laptop keyboard instead of
+/// assuming the proxy's default path.
+fn find_keyboard_aura() -> Result<AuraProxyBlocking<'static>, Box<dyn std::error::Error>> {
+    find_iface_blocking::<AuraProxyBlocking>("xyz.ljones.Aura")?
+        .into_iter()
+        .find(|p| {
+            matches!(
+                p.device_type(),
+                Ok(AuraDeviceType::LaptopKeyboard2021
+                    | AuraDeviceType::LaptopKeyboardPre2021
+                    | AuraDeviceType::LaptopKeyboardTuf)
+            )
+        })
+        .ok_or_else(|| "no laptop keyboard aura device found on D-Bus".into())
 }
