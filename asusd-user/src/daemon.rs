@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use asusd_user::config::*;
@@ -16,6 +16,7 @@ use rog_aura::keyboard::KeyLayout;
 use rog_dbus::zbus_anime::AnimeProxyBlocking;
 use rog_dbus::zbus_aura::AuraProxyBlocking;
 use rog_dbus::{DBUS_NAME, find_iface_blocking, list_iface_blocking};
+use tokio::signal::unix::{SignalKind, signal};
 use zbus::Connection;
 
 #[cfg(not(feature = "local_data"))]
@@ -144,6 +145,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    let aura_stop = Arc::new(AtomicBool::new(false));
+    let mut aura_task = None;
     // if supported.keyboard_led.per_key_led_mode {
     if let Some(cfg) = config.active_aura {
         let mut aura_config = ConfigAura::preset(&cfg)
@@ -172,8 +175,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_else(|_| KeyLayout::default_layout());
 
         let mut aura_proxy_blocking = find_keyboard_aura()?;
-        tokio::task::spawn_blocking(move || {
-            loop {
+        let stop = aura_stop.clone();
+        aura_task = Some(tokio::task::spawn_blocking(move || {
+            while !stop.load(Ordering::Relaxed) {
                 aura_config.aura.next_state(&layout);
                 let packets = aura_config.aura.create_packets();
 
@@ -184,6 +188,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     error!("Aura direct addressing error: {e}, reconnecting");
                     aura_proxy_blocking = loop {
                         std::thread::sleep(std::time::Duration::from_secs(2));
+                        if stop.load(Ordering::Relaxed) {
+                            return;
+                        }
                         if let Ok(p) = find_keyboard_aura() {
                             info!("Aura: reconnected to asusd");
                             break p;
@@ -192,11 +199,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(33));
             }
-        });
+        }));
     }
     // }
 
-    std::future::pending::<()>().await;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = interrupt.recv() => {}
+    }
+
+    // Hand the keyboard back to asusd. Without this it keeps the last frame
+    // (often dark, with the music effect) after logout or `systemctl stop`.
+    if let Some(task) = aura_task {
+        aura_stop.store(true, Ordering::Relaxed);
+        let _ = task.await;
+        let restored = tokio::task::spawn_blocking(|| {
+            let aura = find_keyboard_aura().map_err(|e| e.to_string())?;
+            let mode = aura.led_mode().map_err(|e| e.to_string())?;
+            aura.set_led_mode(mode).map_err(|e| e.to_string())
+        })
+        .await;
+        match restored {
+            Ok(Ok(())) => info!("Aura: restored the keyboard's builtin mode"),
+            Ok(Err(e)) => error!("Aura: could not restore the builtin mode: {e}"),
+            Err(e) => error!("Aura: could not restore the builtin mode: {e}"),
+        }
+    }
     Ok(())
 }
 

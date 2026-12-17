@@ -18,7 +18,7 @@ local_data = []
 
 [dependencies]
 dirs.workspace = true
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "macros", "signal"] }
 
 # serialisation
 serde.workspace = true
